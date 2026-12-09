@@ -6,11 +6,15 @@
     <el-button v-if="permissionListRef?.validateOwnerUser" type="primary" @click="transfer">
       转移
     </el-button>
+    <CrmCallButton :biz-type="BizTypeEnum.CRM_CONTACT" :biz-id="contact.id!" :phone="contact.mobile || contact.telephone" :contact-id="contact.id" />
   </ContactDetailsHeader>
   <el-col>
     <el-tabs>
       <el-tab-pane label="跟进记录">
         <FollowUpList :biz-id="contactId" :biz-type="BizTypeEnum.CRM_CONTACT" />
+      </el-tab-pane>
+      <el-tab-pane label="通话记录">
+        <CrmCallRecordList :biz-type="BizTypeEnum.CRM_CONTACT" :biz-id="contactId" />
       </el-tab-pane>
       <el-tab-pane label="详细资料">
         <ContactDetailsInfo :contact="contact" />
@@ -54,6 +58,8 @@ import { getOperateLogPage } from '@/api/crm/operateLog'
 import ContactForm from '@/views/crm/contact/ContactForm.vue'
 import CrmTransferForm from '@/views/crm/permission/components/TransferForm.vue'
 import FollowUpList from '@/views/crm/followup/index.vue'
+import CrmCallButton from '@/views/crm/components/CrmCallButton.vue'
+import CrmCallRecordList from '@/views/crm/components/CrmCallRecordList.vue'
 
 defineOptions({ name: 'CrmContactDetail' })
 

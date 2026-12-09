@@ -27,6 +27,7 @@
       锁定
     </el-button>
     <el-button v-if="!customer.ownerUserId" type="primary" @click="handleReceive"> 领取</el-button>
+    <CrmCallButton :biz-type="BizTypeEnum.CRM_CUSTOMER" :biz-id="customer.id!" :phone="customer.mobile || customer.telephone" />
     <el-button v-if="!customer.ownerUserId" type="primary" @click="handleDistributeForm">
       分配
     </el-button>
@@ -41,6 +42,9 @@
     <el-tabs>
       <el-tab-pane label="跟进记录">
         <FollowUpList :biz-id="customerId" :biz-type="BizTypeEnum.CRM_CUSTOMER" />
+      </el-tab-pane>
+      <el-tab-pane label="通话记录">
+        <CrmCallRecordList :biz-type="BizTypeEnum.CRM_CUSTOMER" :biz-id="customerId" />
       </el-tab-pane>
       <el-tab-pane label="基本信息">
         <CustomerDetailsInfo :customer="customer" />
@@ -104,6 +108,8 @@ import { BizTypeEnum } from '@/api/crm/permission'
 import type { OperateLogVO } from '@/api/system/operatelog'
 import { getOperateLogPage } from '@/api/crm/operateLog'
 import CustomerDistributeForm from '@/views/crm/customer/pool/CustomerDistributeForm.vue'
+import CrmCallButton from '@/views/crm/components/CrmCallButton.vue'
+import CrmCallRecordList from '@/views/crm/components/CrmCallRecordList.vue'
 
 defineOptions({ name: 'CrmCustomerDetail' })
 
