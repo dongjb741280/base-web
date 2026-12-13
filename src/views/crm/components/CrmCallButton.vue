@@ -37,14 +37,20 @@ const handleDial = async () => {
         try { const message = JSON.parse(event.data); status.value = message.callState || message.type || '' } catch {}
       }
     }
+    const callPayload = {
+      callType: 'OUTBOUNT_CALL',
+      called: data.phone,
+      followData: { crmBizType: props.bizType, crmBizId: props.bizId, crmContactId: props.contactId, crmUserId: data.userId, crmTenantId: data.tenantId }
+    }
+    console.log('[CRM拨号] 传给呼叫中心的参数:', {
+      url: `${callBase}/cti/call/makeCall`,
+      called: callPayload.called,
+      payload: callPayload
+    })
     const response = await request.post<any>({
       url: `${callBase}/cti/call/makeCall`,
       headers: { token },
-      data: {
-        callType: 'OUTBOUNT_CALL',
-        called: data.phone,
-        followData: { crmBizType: props.bizType, crmBizId: props.bizId, crmContactId: props.contactId, crmUserId: data.userId, crmTenantId: data.tenantId }
-      }
+      data: callPayload
     })
     if (response?.code !== 0) throw new Error(response?.message || '呼叫失败')
     status.value = 'CALLING'
