@@ -21,8 +21,12 @@ let socket: WebSocket | undefined
 const handleDial = async () => {
   loading.value = true
   try {
-    const result = await CrmCallApi.dial({ bizType: props.bizType, bizId: props.bizId, contactId: props.contactId })
-    const data = result as any
+    const result = await CrmCallApi.dial({ bizType: props.bizType, bizId: props.bizId, contactId: props.contactId }) as any
+    // Yudao APIs return CommonResult<T>; unwrap the payload before using it.
+    if (result?.code !== undefined && result.code !== 0) {
+      throw new Error(result.message || '获取拨号信息失败')
+    }
+    const data = result?.data ?? result
     if (!data?.phone) throw new Error('没有可拨打号码')
     const callBase = data.callHttpBase || import.meta.env.VITE_VOXAI_CALL_BASE || '/voxai-call'
     const token = data.token
