@@ -1,11 +1,12 @@
 <template>
   <div class="inline-flex items-center gap-8px">
-    <audio ref="remoteAudioRef" autoplay></audio>
+    <audio ref="remoteAudioRef" autoplay playsinline></audio>
     <el-button type="primary" :loading="loading" :disabled="!phone || !ready || activeCall" @click="handleDial">
       <Icon icon="ep:phone" class="mr-4px" />拨打电话
     </el-button>
     <el-button v-if="ringing" type="success" @click="handleAnswer">接听</el-button>
-    <el-button v-if="activeCall" type="danger" :loading="hangupLoading" @click="handleHangup">挂断</el-button>
+    <el-button v-if="audioBlocked" type="warning" @click="unlockAudio">启用扬声器</el-button>
+    <el-button v-if="activeCall" type="danger" :loading="hangupLoading" :disabled="hangupLoading" @click="handleHangup">挂断</el-button>
     <el-tag v-if="status" size="small" :type="statusType">{{ statusLabel }}</el-tag>
   </div>
 </template>
@@ -21,6 +22,7 @@ const props = defineProps<{ bizType: number; bizId: number; contactId?: number; 
 const loading = ref(false)
 const hangupLoading = ref(false)
 const ready = ref(false)
+const audioBlocked = ref(false)
 const status = ref('')
 const remoteAudioRef = ref<HTMLAudioElement>()
 let socket: WebSocket | undefined
@@ -47,11 +49,28 @@ const clearCall = () => {
   if (remoteAudioRef.value) remoteAudioRef.value.srcObject = null
 }
 
+const unlockAudio = async () => {
+  const audio = remoteAudioRef.value
+  if (!audio) return
+  // Start playback inside the user's click gesture. The remote track arrives later.
+  if (!audio.srcObject) audio.srcObject = new MediaStream()
+  audio.muted = true
+  try {
+    await audio.play()
+    audio.muted = false
+    audioBlocked.value = false
+  } catch (error) {
+    audio.muted = false
+    audioBlocked.value = true
+    console.warn('[CRM通话] 浏览器未允许扬声器播放', error)
+  }
+}
+
 const handleAnswer = () => {
+  void unlockAudio()
   if (sipSession && !sipSession.isEstablished()) sipSession.answer({ mediaConstraints: { audio: true, video: false } })
   else socket?.send(JSON.stringify({ cmd: 'answer', time: Date.now() }))
   outgoing = false
-  status.value = 'TALKING'
 }
 
 const bindSession = (session: any, originator: string) => {
@@ -62,8 +81,18 @@ const bindSession = (session: any, originator: string) => {
       if (!remoteAudioRef.value || event.track.kind !== 'audio') return
       if (!remoteStream.getTracks().includes(event.track)) remoteStream.addTrack(event.track)
       remoteAudioRef.value.srcObject = event.streams[0] || remoteStream
-      void remoteAudioRef.value.play().catch(() => undefined)
+      remoteAudioRef.value.muted = false
+      void remoteAudioRef.value.play().then(() => {
+        audioBlocked.value = false
+      }).catch((error) => {
+        audioBlocked.value = true
+        console.warn('[CRM通话] 远端音频播放失败', error)
+      })
     })
+  })
+  session.on('getusermediafailed', (error: any) => {
+    ElMessage.error('无法访问麦克风，请检查浏览器麦克风权限和输入设备')
+    console.error('[CRM通话] 麦克风访问失败', error)
   })
   session.on('accepted', () => { status.value = 'TALKING' })
   session.on('ended', clearCall)
@@ -111,6 +140,7 @@ const connectPhone = async () => {
 }
 
 const handleDial = async () => {
+  void unlockAudio()
   loading.value = true
   try {
     if (!dialData) await connectPhone()
@@ -131,10 +161,17 @@ const handleDial = async () => {
 const handleHangup = async () => {
   hangupLoading.value = true
   try {
-    if (sipSession) sipSession.terminate()
-    if (dialData?.token) await request.post({ url: `${dialData.callHttpBase}/cti/call/hangup`, headers: { token: dialData.token } })
-  } catch (error: any) { ElMessage.error(error?.message || '挂断失败') }
-  finally { clearCall(); hangupLoading.value = false }
+    if (!dialData?.token || !dialData.callHttpBase) throw new Error('呼叫中心连接已失效，请刷新页面后重试')
+    await request.post({ url: `${dialData.callHttpBase}/cti/call/hangup`, headers: { token: dialData.token } })
+    // Let the call service terminate the FreeSWITCH leg and notify JsSIP.
+    // Sending SIP BYE first can clear the agent call cache before /hangup reads it.
+  } catch (error: any) {
+    ElMessage.error(error?.message || '挂断失败')
+  } finally {
+    // Keep the call/session state on failure so the user can retry. On success
+    // JsSIP's ended/failed event clears the state after the server hangs up.
+    hangupLoading.value = false
+  }
 }
 
 watch(() => props.bizId, (bizId) => {
