@@ -120,9 +120,10 @@ const handleDial = async () => {
     outgoing = true
     const callPayload = { callType: 'OUTBOUNT_CALL', called: data.phone, followData: { crmBizType: props.bizType, crmBizId: props.bizId, crmContactId: props.contactId, crmUserId: data.userId, crmTenantId: data.tenantId } }
     console.log('[CRM拨号] 传给呼叫中心的参数:', { url: `${data.callHttpBase}/cti/call/makeCall`, called: callPayload.called, payload: callPayload })
-    const response = await request.post<any>({ url: `${data.callHttpBase}/cti/call/makeCall`, headers: { token: data.token }, data: callPayload })
+    // 呼叫中心成功响应的 data 为空，必须保留 code，避免误判失败并清除自动接听标记。
+    const response = await request.postOriginal({ url: `${data.callHttpBase}/cti/call/makeCall`, headers: { token: data.token }, data: callPayload })
     if (response?.code !== 0) throw new Error(response?.message || '呼叫失败')
-    status.value = 'CALLING'
+    if (!sipSession?.isEstablished()) status.value = 'CALLING'
   } catch (error: any) { outgoing = false; ElMessage.error(error?.message || '拨号失败') }
   finally { loading.value = false }
 }
