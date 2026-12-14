@@ -9,6 +9,9 @@ export interface CrmCallDialResp {
   workType: number
   callWsUrl?: string
   callHttpBase?: string
+  sips?: string[]
+  sipPwd?: string
+  sipWsUrl?: string
   tenantId: number
   userId: number
 }
