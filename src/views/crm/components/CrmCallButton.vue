@@ -191,7 +191,7 @@ const handleDial = async () => {
     if (!data?.phone) throw new Error('没有可拨打号码')
     if (!data.token) throw new Error('坐席登录失败')
     outgoing = true
-    const callPayload = { callType: 'OUTBOUNT_CALL', called: data.phone, followData: { crmBizType: props.bizType, crmBizId: props.bizId, crmContactId: props.contactId, crmUserId: data.userId, crmTenantId: data.tenantId } }
+    const callPayload = { callType: 'OUTBOUNT_CALL', called: data.phone, followData: { crmBizType: props.bizType, crmBizId: props.bizId, crmContactId: props.contactId, crmUserId: data.userId, crmOwnerUserId: data.ownerUserId, crmTenantId: data.tenantId } }
     console.log('[CRM拨号] 传给呼叫中心的参数:', { url: `${data.callHttpBase}/cti/call/makeCall`, called: callPayload.called, payload: callPayload })
     // 呼叫中心成功响应的 data 为空，必须保留 code，避免误判失败并清除自动接听标记。
     const response = await request.postOriginal({ url: `${data.callHttpBase}/cti/call/makeCall`, headers: { token: data.token }, data: callPayload })

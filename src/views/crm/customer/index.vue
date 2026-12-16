@@ -101,6 +101,16 @@
           <Icon class="mr-5px" icon="ep:download" />
           导出
         </el-button>
+        <el-button
+          type="danger"
+          plain
+          :loading="batchCallLoading"
+          :disabled="selectedCustomers.length === 0"
+          @click="handleBatchCall"
+        >
+          <Icon class="mr-5px" icon="ep:phone" />
+          批量回访
+        </el-button>
       </el-form-item>
     </el-form>
   </ContentWrap>
@@ -112,7 +122,8 @@
       <el-tab-pane label="我参与的" name="2" />
       <el-tab-pane label="下属负责的" name="3" />
     </el-tabs>
-    <el-table v-loading="loading" :data="list" :show-overflow-tooltip="true" :stripe="true">
+    <el-table v-loading="loading" :data="list" :show-overflow-tooltip="true" :stripe="true" @selection-change="handleSelectionChange">
+      <el-table-column type="selection" width="50" />
       <el-table-column align="center" fixed="left" label="客户名称" prop="name" width="160">
         <template #default="scope">
           <el-link :underline="false" type="primary" @click="openDetail(scope.row.id)">
@@ -228,6 +239,8 @@ import * as CustomerApi from '@/api/crm/customer'
 import CustomerForm from './CustomerForm.vue'
 import CustomerImportForm from './CustomerImportForm.vue'
 import { TabsPaneContext } from 'element-plus'
+import { CrmCallApi } from '@/api/crm/call'
+import { BizTypeEnum } from '@/api/crm/permission'
 
 defineOptions({ name: 'CrmCustomer' })
 
@@ -251,6 +264,32 @@ const queryParams = reactive({
 const queryFormRef = ref() // 搜索的表单
 const exportLoading = ref(false) // 导出的加载中
 const activeName = ref('1') // 列表 tab
+const selectedCustomers = ref<CustomerApi.CustomerVO[]>([])
+const batchCallLoading = ref(false)
+
+const handleSelectionChange = (rows: CustomerApi.CustomerVO[]) => {
+  selectedCustomers.value = rows
+}
+
+const handleBatchCall = async () => {
+  try {
+    await message.confirm(`确认创建 ${selectedCustomers.value.length} 个客户的批量回访任务吗？`)
+    batchCallLoading.value = true
+    const taskIds = await CrmCallApi.batch({
+      name: `CRM 客户回访 ${new Date().toLocaleDateString()}`,
+      targets: selectedCustomers.value.map((customer) => ({
+        bizType: BizTypeEnum.CRM_CUSTOMER,
+        bizId: customer.id
+      }))
+    })
+    message.success(`已创建 ${taskIds.length} 个按负责人分组的回访任务`)
+    selectedCustomers.value = []
+  } catch (error: any) {
+    if (error?.message) message.error(error.message)
+  } finally {
+    batchCallLoading.value = false
+  }
+}
 
 /** tab 切换 */
 const handleTabClick = (tab: TabsPaneContext) => {
