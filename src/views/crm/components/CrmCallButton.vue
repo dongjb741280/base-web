@@ -31,6 +31,7 @@ const status = ref('')
 const remoteAudioRef = ref<HTMLAudioElement>()
 const ringtoneAudioRef = ref<HTMLAudioElement>()
 let socket: WebSocket | undefined
+let heartbeat: ReturnType<typeof setInterval> | undefined
 let sipUa: any
 let sipSession: any
 let dialData: CrmCallDialResp | undefined
@@ -143,6 +144,11 @@ const bindSession = (session: any, originator: string) => {
   else status.value = 'RINGING'
 }
 
+const stopHeartbeat = () => {
+  clearInterval(heartbeat)
+  heartbeat = undefined
+}
+
 const connectPhone = async () => {
   // 详情数据异步加载，非空断言不会在运行时保证业务 ID 已存在。
   if (!props.bizId) return
@@ -156,6 +162,12 @@ const connectPhone = async () => {
     socket = new WebSocket(`${dialData.callWsUrl}${separator}token=${encodeURIComponent(dialData.token)}`)
     socket.onopen = () => {
       socket?.send(JSON.stringify({ cmd: 'login', time: Date.now(), loginType: dialData?.loginType, workType: dialData?.workType }))
+      stopHeartbeat()
+      heartbeat = setInterval(() => {
+        if (socket?.readyState === WebSocket.OPEN) {
+          socket.send(JSON.stringify({ type: 'ping', time: Date.now() }))
+        }
+      }, 15000)
       webSocketConnected = true
       updateReady()
     }
@@ -169,7 +181,12 @@ const connectPhone = async () => {
         if (nextState === 'AFTER' || nextState === 'HANGUP') clearCall()
       } catch {}
     }
-    socket.onclose = () => { webSocketConnected = false; updateReady(); if (!activeCall.value) status.value = '' }
+    socket.onclose = () => {
+      stopHeartbeat()
+      webSocketConnected = false
+      updateReady()
+      if (!activeCall.value) status.value = ''
+    }
     const sip = dialData.sips?.[0]
     if (!sip || !dialData.sipPwd || !dialData.sipWsUrl) throw new Error('坐席 SIP 配置不完整')
     const sipHost = new URL(dialData.sipWsUrl).hostname
@@ -233,6 +250,7 @@ onBeforeUnmount(() => {
   stopRingtone()
   if (sipSession) sipSession.terminate()
   if (sipUa) sipUa.stop()
+  stopHeartbeat()
   socket?.close()
   if (remoteAudioRef.value) remoteAudioRef.value.srcObject = null
 })
