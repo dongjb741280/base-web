@@ -18,7 +18,6 @@ import { computed, markRaw, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { UA, WebSocketInterface } from 'jssip'
 import { CrmCallApi, type CrmCallDialResp } from '@/api/crm/call'
-import request from '@/config/axios'
 import ringtoneUrl from '@/assets/audio/response.mp3'
 
 const props = defineProps<{ bizType: number; bizId: number; contactId?: number; phone?: string }>()
@@ -37,7 +36,7 @@ let sipSession: any
 let dialData: CrmCallDialResp | undefined
 let outgoing = false
 let inboundCall = false
-let webSocketConnected = false
+let agentAvailable = false
 let sipRegistered = false
 const remoteStream = new MediaStream()
 let audioPlayPromise: Promise<void> | undefined
@@ -57,7 +56,7 @@ const statusLabel = computed(() => ({
 }[status.value] || status.value))
 const statusType = computed<'success' | 'warning' | 'info'>(() => status.value === 'TALKING' ? 'success' : ringState.value ? 'warning' : 'info')
 const updateReady = () => {
-  ready.value = webSocketConnected && sipRegistered
+  ready.value = agentAvailable && sipRegistered
   if (ready.value && !activeCall.value) status.value = 'READY'
 }
 
@@ -159,8 +158,9 @@ const connectPhone = async () => {
     dialData = result?.data ?? result
     if (!dialData?.token || !dialData.callWsUrl || !dialData.callHttpBase) throw new Error('坐席登录信息不完整')
     const separator = dialData.callWsUrl.includes('?') ? '&' : '?'
-    socket = new WebSocket(`${dialData.callWsUrl}${separator}token=${encodeURIComponent(dialData.token)}`)
-    socket.onopen = () => {
+    const connection = new WebSocket(`${dialData.callWsUrl}${separator}token=${encodeURIComponent(dialData.token)}`)
+    socket = connection
+    connection.onopen = () => {
       socket?.send(JSON.stringify({ cmd: 'login', time: Date.now(), loginType: dialData?.loginType, workType: dialData?.workType }))
       stopHeartbeat()
       heartbeat = setInterval(() => {
@@ -168,12 +168,26 @@ const connectPhone = async () => {
           socket.send(JSON.stringify({ type: 'ping', time: Date.now() }))
         }
       }, 15000)
-      webSocketConnected = true
-      updateReady()
     }
-    socket.onmessage = (event) => {
+    connection.onmessage = async (event) => {
       try {
         const message = JSON.parse(event.data)
+        if (message.type === 'login') {
+          try {
+            if (message.code !== 0) throw new Error(message.message || '坐席登录失败')
+            // Allow manual dialing without making this CRM seat available for ACD.
+            await ctiPost(dialData!, '/cti/agent/notReady')
+            if (socket !== connection || connection.readyState !== WebSocket.OPEN) return
+            agentAvailable = true
+            updateReady()
+          } catch (error: any) {
+            if (socket === connection && connection.readyState === WebSocket.OPEN) {
+              status.value = ''
+              ElMessage.error(error.message || '设置坐席状态失败')
+            }
+          }
+          return
+        }
         const nextState = message.type || message.callState || message.data?.callState
         if (nextState && ['LOGIN', 'READY', 'CONNECTING', 'CALLING', 'OUT_CALL', 'RINGING', 'IN_CALL_RING', 'OUT_CALLER_RING', 'OUT_CALLED_RING', 'TALKING'].includes(nextState)) {
           status.value = nextState === 'OUT_CALL' ? 'CALLING' : nextState
@@ -183,7 +197,7 @@ const connectPhone = async () => {
     }
     socket.onclose = () => {
       stopHeartbeat()
-      webSocketConnected = false
+      agentAvailable = false
       updateReady()
       if (!activeCall.value) status.value = ''
     }
@@ -199,6 +213,24 @@ const connectPhone = async () => {
   } catch (error: any) { ready.value = false; status.value = ''; ElMessage.error(error?.message || '软电话初始化失败') }
 }
 
+// 仅本地开发使用 Vite 同源代理，其他环境保留服务端下发的地址。
+const callBase = (base: string) =>
+  import.meta.env.DEV && /^http:\/\/(127\.0\.0\.1|localhost):7200\/voxai-call\/?$/.test(base)
+    ? window.location.origin + '/voxai-call'
+    : base
+
+const ctiPost = async (data: CrmCallDialResp, path: string, payload?: object) => {
+  const response = await fetch(`${callBase(data.callHttpBase)}${path}`, {
+    method: 'POST',
+    credentials: 'omit',
+    headers: { token: data.token, ...(payload ? { 'Content-Type': 'application/json' } : {}) },
+    body: payload ? JSON.stringify(payload) : undefined
+  })
+  if (!response.ok) throw new Error(`呼叫中心请求失败（HTTP ${response.status}）`)
+  const result = await response.json()
+  if (result?.code !== 0) throw new Error(result?.message || result?.msg || '呼叫中心请求失败')
+}
+
 const handleDial = async () => {
   void unlockAudio()
   loading.value = true
@@ -208,11 +240,11 @@ const handleDial = async () => {
     if (!data?.phone) throw new Error('没有可拨打号码')
     if (!data.token) throw new Error('坐席登录失败')
     outgoing = true
-    const callPayload = { callType: 'OUTBOUNT_CALL', called: data.phone, followData: { crmBizType: props.bizType, crmBizId: props.bizId, crmContactId: props.contactId, crmUserId: data.userId, crmOwnerUserId: data.ownerUserId, crmTenantId: data.tenantId } }
-    console.log('[CRM拨号] 传给呼叫中心的参数:', { url: `${data.callHttpBase}/cti/call/makeCall`, called: callPayload.called, payload: callPayload })
-    // 呼叫中心成功响应的 data 为空，必须保留 code，避免误判失败并清除自动接听标记。
-    const response = await request.postOriginal({ url: `${data.callHttpBase}/cti/call/makeCall`, headers: { token: data.token }, data: callPayload })
-    if (response?.code !== 0) throw new Error(response?.message || '呼叫失败')
+    // Temporary local routing for the internal SIP test extension. Other CRM
+    // customer numbers continue through the normal outbound route.
+    const callType = data.phone.replace(/\D/g, '') === '1002' ? 'INNER_CALL' : 'OUTBOUNT_CALL'
+    const callPayload = { callType, called: data.phone, followData: { crmBizType: props.bizType, crmBizId: props.bizId, crmContactId: props.contactId, crmUserId: data.userId, crmOwnerUserId: data.ownerUserId, crmTenantId: data.tenantId } }
+    await ctiPost(data, '/cti/call/makeCall', callPayload)
     if (!sipSession?.isEstablished()) status.value = 'CALLING'
   } catch (error: any) { outgoing = false; ElMessage.error(error?.message || '拨号失败') }
   finally { loading.value = false }
@@ -226,7 +258,7 @@ const handleHangup = async () => {
       return
     }
     if (!dialData?.token || !dialData.callHttpBase) throw new Error('呼叫中心连接已失效，请刷新页面后重试')
-    await request.post({ url: `${dialData.callHttpBase}/cti/call/hangup`, headers: { token: dialData.token } })
+    await ctiPost(dialData, '/cti/call/hangup')
     // Let the call service terminate the FreeSWITCH leg and notify JsSIP.
     // Sending SIP BYE first can clear the agent call cache before /hangup reads it.
   } catch (error: any) {
